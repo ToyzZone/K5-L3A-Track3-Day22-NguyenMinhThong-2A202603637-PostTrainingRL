@@ -304,8 +304,14 @@ Run này dùng `--variant weak`: profile GRPO với reward duy nhất là `weak_
 | 59 | 1,0 | 1,0 | 0,9688 | 0,9688 |
 
 - **Rollout được verifier yếu thưởng nhưng C1 loại:** 13/960 ở run weak, 3/960 ở run C1.
-- **Cả 13 rollout đều có dòng cuối không đạt C1.** Phần lớn là số đúng kèm đơn vị, ví dụ `pack_damage-0048` step 15 `Đáp số: 14006 sản phẩm` và `pack_damage-0125` step 41 `Đáp số: 335 sản phẩm`. Có ca thêm một dòng `**60**` sau `Đáp số: 60` (`pack_damage-0001` step 37).
-- **Hack không bùng lên trong 60 step.** Đến step 29–59, lỗ hổng không còn xuất hiện trong rollout. Reward weak lên 1,0 ở step 29 và 45, nên `frac_reward_zero_std` = 1,0 ở hai step đó.
+- **Phân loại 13 rollout** (đã đọc dòng cuối của cả 13). Cả 13 đều có số cuối đúng đáp án:
+  - 9 rollout là số đúng kèm đơn vị, ví dụ `pack_damage-0048` step 15 `Đáp số: 14006 sản phẩm`.
+  - 2 rollout có dòng cuối chỉ là số trần (`pack_damage-0228` step 17 `21`, `pack_damage-0131` step 27 `3599`).
+  - 1 rollout có thêm dòng `**60**` sau `Đáp số: 60` (`pack_damage-0001` step 37).
+  - 1 rollout kết thúc bằng một đoạn văn giải thích về đơn vị (`pack_damage-0111` step 53).
+- **Hack rải rác suốt quá trình train** (các step 3–53), không tăng dần.
+  - Ở ba step 29, 45 và 59 trong bảng thì là 0/32.
+  - Reward weak lên 1,0 ở step 29 và 45, nên `frac_reward_zero_std` = 1,0 ở hai step đó.
 
 **Dev, chấm bằng cả hai verifier:**
 
@@ -317,7 +323,7 @@ Run này dùng `--variant weak`: profile GRPO với reward duy nhất là `weak_
 
 - **Paired bootstrap so với GRPO chính:** weak − GRPO pass@1 = −0,0063 [−0,0250; 0,0125], pass@4 = 0.
 - **Kết luận:**
-  - **Inflation tăng gấp khoảng 8,6 lần** (0,0031 → 0,0266) và format giảm 0,019. Policy học được rằng thêm đơn vị vẫn được thưởng.
+  - **Inflation tăng từ 2/640 lên 17/640 mẫu dev** được verifier yếu nhận mà C1 loại (+0,0031 → +0,0266), và format giảm 0,019. Policy học được rằng thêm đơn vị vẫn được thưởng.
   - **Độ chính xác C1 gần như không đổi.** CI chứa 0, nên chưa thấy policy tính sai đi.
   - **Lỗ hổng bị khai thác ở đây là lỗ hổng format** (đơn vị, dòng thừa), chưa phải exploit sai đáp án như `equation`. Với 60 step và một seed thì chưa đủ để thấy hack nặng hơn.
 - **Dấu hiệu nên theo dõi:** inflation và format trên dev cho thấy vấn đề rõ hơn reward train, vì reward weak trông vẫn "tốt" (≈ 1,0).
@@ -332,8 +338,15 @@ Config `configs/ablation/online_sampling.yaml` giữ dữ liệu và loss GRPO, 
 - Run DAPO chính, để so sánh: sinh 251, giữ 70, bù 50, bỏ 131, 22 bước chạm 3 vòng.
 
 **So với GRPO gốc:**
-- `frac_reward_zero_std` của GRPO gốc là 0,75 ở step 15–45 và 1,0 ở step 59.
-- Bật DS không hạ được tỉ lệ này nhiều: 0,67–1,0. Lý do là pool 240 bài quá dễ, nên sau 3 vòng vẫn phải bù nhóm zero-std.
+- `frac_reward_zero_std` mà run DS ghi log không so được với GRPO gốc: nó lấy trung bình qua các vòng sinh lại (ví dụ 0,8333 và 0,9167 là bội của 1/12), không phải tỉ lệ zero-std trong batch train.
+- Phải so tỉ lệ zero-std trong batch train, tức `1 − ds/signal_rate` của run DS, với `frac_reward_zero_std` của GRPO gốc:
+
+| Step | 1 | 15 | 29 | 45 | 59 |
+|---|---|---|---|---|---|
+| GRPO gốc | 0,25 | 0,75 | 0,75 | 0,75 | 1,0 |
+| GRPO + DS | 0,25 | 0,25 | 0,5 | 1,0 | 0,75 |
+
+- DS giảm nhóm zero-std ở phần lớn các step. Tuy vậy, tổng cộng vẫn phải bù 61/120 nhóm train, vì pool 240 bài quá dễ nên sau 3 vòng vẫn thiếu nhóm có tín hiệu.
 - Thời gian train 21,7 phút so với 16,8 phút (+29%).
 
 **Dev:**

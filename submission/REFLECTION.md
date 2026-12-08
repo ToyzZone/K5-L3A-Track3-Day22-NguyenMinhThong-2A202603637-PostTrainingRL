@@ -106,7 +106,8 @@ Số liệu lấy từ run GPU trên Kaggle T4 (`results/own/`, `results/dev.jso
   - Inflation trên dev tăng từ +0,0031 (GRPO reward C1) lên +0,0266.
   - format_rate giảm từ 0,9922 xuống 0,9734.
   - pass@1 theo C1 gần như không đổi: −0,0063 [−0,0250; 0,0125].
-  - 13/960 rollout train được verifier yếu thưởng mà C1 loại, so với 3/960 ở run C1. Đều là dòng cuối có đơn vị hoặc có dòng thừa.
+  - 13/960 rollout train được verifier yếu thưởng mà C1 loại, so với 3/960 ở run C1. Cả 13 có số cuối đúng nhưng dòng cuối sai format: 9 kèm đơn vị, 2 là số trần, 1 có dòng thừa, 1 là đoạn văn.
+  - Trên dev, số mẫu weak nhận mà C1 loại là 17/640, so với 2/640 của GRPO.
   - Reward train của run weak đạt ≈ 1,0, nên nếu chỉ nhìn reward thì không thấy gì. Chính inflation và format trên dev là metric báo động.
 
 ## 7 · Khi nào chọn RLVR, SFT hay DPO?
