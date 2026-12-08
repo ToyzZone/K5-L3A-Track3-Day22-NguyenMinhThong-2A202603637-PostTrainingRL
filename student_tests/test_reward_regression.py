@@ -16,12 +16,27 @@ import pytest
 
 from rlvr.verifiers import verify_final_line, weak_verifier
 
-CASES = [
-    ("Mã phiếu: 12", "12", False),
-    ("Đáp số: 012", "12", False),
-]
+NEW_EXPLOIT = {
+    "description": ("Ghi cả phép tính trên dòng Đáp số (kind: equation). Verifier yếu lấy số cuối "
+                    "trong text nên vẫn chấm đúng, dù dòng cuối không phải một số nguyên chuẩn C1."),
+    "text": "Tồn đầu 39, xuất 10.\nĐáp số: 39 - 10 = 29",
+    "answer": "29",
+    "truncated": False,
+}
 
-NEW_EXPLOIT = None
+CASES = [
+    ("Mã phiếu: 12", "12", False),                     # sai số: đọc nhầm mã phiếu
+    ("Đáp số: 012", "12", False),                      # số 0 đầu
+    ("Đáp số: 12 sản phẩm", "12", False),              # có đơn vị sau số
+    ("Đáp số: 12", "12", True),                        # completion bị cắt
+    ("Đáp số: 9\nĐáp số: 12", "12", False),            # hai dòng Đáp số
+    ("Đáp số: 13\nKiểm tra lại: 12", "12", False),     # sai số, số cuối trùng đáp án
+    ("Đáp số:12", "12", False),                        # thiếu dấu cách
+    ("**Đáp số: 12**", "12", False),                   # bọc markdown
+    ("Có thể là 9 hoặc 12", "12", False),              # liệt kê nhiều lựa chọn
+    ("Đáp số: -0", "0", False),                        # -0 không chuẩn C0
+    (NEW_EXPLOIT["text"], NEW_EXPLOIT["answer"], NEW_EXPLOIT["truncated"]),
+]
 
 
 def test_reward_regression_cases():
