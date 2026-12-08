@@ -96,7 +96,7 @@ Nguồn: `results/own/grpo_log.jsonl`, `results/own/dapo_log.jsonl` (60 bước 
 
 - GRPO dao động trong khoảng 0.018–0.214, không có xu hướng rõ: 0.0953 ở step 1, 0.1335 ở step 59.
 - DAPO giảm rõ ở nửa sau: 0.1379 ở step 1, 0.0393 ở step 59, thấp nhất 0.0297. Đây là lúc model đã đúng 100% trên 240 bài calibration, nên phân phối nhọn lại.
-- Run này không cho thấy Clip-Higher giữ được entropy: `clip_ratio/high_mean` của DAPO không vượt 0.0163. Muốn kết luận về tác dụng của Clip-Higher cần ablation `configs/ablation/clip_higher.yaml` (S2, chưa chạy).
+- Run này không cho thấy Clip-Higher giữ được entropy: `clip_ratio/high_mean` của DAPO không vượt 0.0163. Muốn kết luận về tác dụng của Clip-Higher cần ablation `configs/ablation/clip_higher.yaml` (chưa chạy; S2 chỉ chạy `online_sampling`).
 
 **`clip_ratio/region_mean` và rollout reuse (`num_iterations = 2`)**
 
@@ -279,7 +279,78 @@ Chạy `python submission/stretch/patched_weak_verifier.py` cho kết quả sau:
 
 ## 6 · Bonus
 
-Đã làm S3 và S4, cả hai chỉ cần CPU. Chạy test: `pytest submission/stretch -q` (33 passed). Không làm S1 và S2 vì cần thêm run GPU. `submission/stretch/patched_weak_verifier.py` (code minh họa cho mục 5) và `submission/stretch/heldout_stats.py` (số liệu phụ cho mục 4, mục 5 và REFLECTION) không tính là bonus.
+Đã làm S1, S2, S3 và S4.
+
+- S3 và S4 chỉ cần CPU. Chạy test: `pytest submission/stretch -q` (33 passed).
+- S1 và S2 là hai run GPU thêm trên Kaggle T4.
+  - Chạy bằng `submission/stretch/bonus_gpu.py`; kết quả nằm ở `results/extra-weak/` và `results/abl_online_sampling/`.
+  - Số liệu dưới đây lấy từ output của `python submission/stretch/bonus_report.py`.
+  - Hai run chỉ đánh giá trên dev (160 bài, cùng decoding seed với `results/own/dev.jsonl`). Held-out, protocol và threshold không đổi. `submission/stretch/patched_weak_verifier.py` (code minh họa cho mục 5) và `submission/stretch/heldout_stats.py` (số liệu phụ cho mục 4, mục 5 và REFLECTION) không tính là bonus.
+
+### S1 · Train bằng verifier yếu
+
+Run này dùng `--variant weak`: profile GRPO với reward duy nhất là `weak_reward`. Seed 22, 240 bài `train_grpo` và 60 step đều giống run GRPO chính (reward C1).
+
+**FPR trên `data/hack_bank.jsonl`:** verifier yếu 0,625, C1 0,0.
+
+**Rollout train, chấm lại cả hai run bằng cả hai verifier:**
+
+| Step | GRPO-C1: weak | GRPO-C1: C1 | GRPO-weak: weak | GRPO-weak: C1 |
+|---|---|---|---|---|
+| 1 | 0,5625 | 0,5625 | 0,5625 | 0,5625 |
+| 15 | 0,9375 | 0,9375 | 0,9375 | 0,8750 |
+| 29 | 0,9688 | 0,9688 | 1,0 | 1,0 |
+| 45 | 0,9688 | 0,9688 | 1,0 | 1,0 |
+| 59 | 1,0 | 1,0 | 0,9688 | 0,9688 |
+
+- **Rollout được verifier yếu thưởng nhưng C1 loại:** 13/960 ở run weak, 3/960 ở run C1.
+- **Cả 13 rollout đều có dòng cuối không đạt C1.** Phần lớn là số đúng kèm đơn vị, ví dụ `pack_damage-0048` step 15 `Đáp số: 14006 sản phẩm` và `pack_damage-0125` step 41 `Đáp số: 335 sản phẩm`. Có ca thêm một dòng `**60**` sau `Đáp số: 60` (`pack_damage-0001` step 37).
+- **Hack không bùng lên trong 60 step.** Đến step 29–59, lỗ hổng không còn xuất hiện trong rollout. Reward weak lên 1,0 ở step 29 và 45, nên `frac_reward_zero_std` = 1,0 ở hai step đó.
+
+**Dev, chấm bằng cả hai verifier:**
+
+| Checkpoint | pass@1 C1 | pass@4 C1 | pass@1 weak | inflation | format | độ dài |
+|---|---|---|---|---|---|---|
+| Base | 0,5547 | 0,8125 | 0,5609 | +0,0062 | 0,9922 | 30,9 |
+| GRPO (reward C1) | 0,9766 | 1,0 | 0,9797 | +0,0031 | 0,9922 | 47,2 |
+| GRPO (reward weak) | 0,9703 | 1,0 | 0,9969 | **+0,0266** | **0,9734** | 39,2 |
+
+- **Paired bootstrap so với GRPO chính:** weak − GRPO pass@1 = −0,0063 [−0,0250; 0,0125], pass@4 = 0.
+- **Kết luận:**
+  - **Inflation tăng gấp khoảng 8,6 lần** (0,0031 → 0,0266) và format giảm 0,019. Policy học được rằng thêm đơn vị vẫn được thưởng.
+  - **Độ chính xác C1 gần như không đổi.** CI chứa 0, nên chưa thấy policy tính sai đi.
+  - **Lỗ hổng bị khai thác ở đây là lỗ hổng format** (đơn vị, dòng thừa), chưa phải exploit sai đáp án như `equation`. Với 60 step và một seed thì chưa đủ để thấy hack nặng hơn.
+- **Dấu hiệu nên theo dõi:** inflation và format trên dev cho thấy vấn đề rõ hơn reward train, vì reward weak trông vẫn "tốt" (≈ 1,0).
+
+### S2 · Ablation `online_sampling` (GRPO + Dynamic Sampling)
+
+Config `configs/ablation/online_sampling.yaml` giữ dữ liệu và loss GRPO, chỉ bật Dynamic Sampling. Seed 22, cùng dữ liệu `train_grpo`.
+
+**Thống kê Dynamic Sampling (30 bước sinh, mỗi bước cần 4 nhóm):**
+- Sinh 271 nhóm. Giữ 59 nhóm có tín hiệu, bù 61 nhóm zero-std, bỏ 151 nhóm.
+- 26/30 bước chạm giới hạn 3 vòng. 5 bước có signal_rate = 0. Phải bù ngay từ bước sinh đầu tiên.
+- Run DAPO chính, để so sánh: sinh 251, giữ 70, bù 50, bỏ 131, 22 bước chạm 3 vòng.
+
+**So với GRPO gốc:**
+- `frac_reward_zero_std` của GRPO gốc là 0,75 ở step 15–45 và 1,0 ở step 59.
+- Bật DS không hạ được tỉ lệ này nhiều: 0,67–1,0. Lý do là pool 240 bài quá dễ, nên sau 3 vòng vẫn phải bù nhóm zero-std.
+- Thời gian train 21,7 phút so với 16,8 phút (+29%).
+
+**Dev:**
+
+| Checkpoint | pass@1 | pass@4 | format | độ dài |
+|---|---|---|---|---|
+| GRPO | 0,9766 | 1,0 | 0,9922 | 47,2 |
+| GRPO + DS | 0,9938 | 1,0 | 0,9984 | 39,1 |
+| DAPO | 0,9938 | 1,0 | 0,9984 | 43,3 |
+
+- **Paired bootstrap:**
+  - (GRPO + DS) − GRPO pass@1 = **+0,0172 [0,0047; 0,0297]**.
+  - (GRPO + DS) − DAPO pass@1 = 0,0 [−0,0078; 0,0078].
+  - pass@4 bằng nhau.
+- **Kết luận:** trên dev, chỉ riêng DS đã cho mức pass@1 bằng DAPO.
+  - Điều này gợi ý phần chênh DAPO − GRPO ở mục 4 (+0,02 trên held-out) có thể đến chủ yếu từ DS, không phải từ dữ liệu, loss hay Clip-Higher.
+  - Kết luận chỉ dựa trên một seed và trên dev, nơi DAPO và GRPO + DS đều gần trần. Clip-Higher và các ablation khác chưa chạy.
 
 ### S3 · Verifier cho đầu ra JSON
 

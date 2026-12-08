@@ -84,6 +84,10 @@ Số liệu lấy từ run GPU trên Kaggle T4 (`results/own/`, `results/dev.jso
   3. Chạy ít nhất 3 seed cho mỗi cấu hình để ước lượng phương sai giữa các lần train.
   4. So bằng paired bootstrap trên 160 bài dev. Chỉ dùng held-out sau khi đã chốt cấu hình.
 - **Cặp nên chạy trước:** `offline_sampling` (chỉ đổi dữ liệu) so với GRPO gốc. Cặp này tách được tác động của việc lọc theo c khỏi tác động của objective.
+- **Đã chạy `online_sampling` (bonus S2, REPORT mục 6):** chỉ bật Dynamic Sampling trên GRPO.
+  - pass@1 dev = 0,9938, bằng DAPO.
+  - So với GRPO: +0,0172 [0,0047; 0,0297].
+  - Kết quả gợi ý DS là thành phần chính tạo ra phần chênh trên dev. Đây mới là một seed và dev gần trần, nên chưa thể kết luận về Clip-Higher hay loss.
 
 ## 6 · Verifier yếu dùng làm reward khi train
 
@@ -98,7 +102,12 @@ Số liệu lấy từ run GPU trên Kaggle T4 (`results/own/`, `results/dev.jso
   - **Inflation trên held-out của DAPO** = 0,0 ở cả `two_channels` và `two_sites` (`results/hacking.json`). Trên 800 mẫu sampled của DAPO, verifier yếu và C1 không lệch nhau ở mẫu nào (`heldout_stats.py`).
   - **Reward train khớp accuracy C1 trên dev:** `correctness` của DAPO bằng 1,0 từ step 23 (trừ step 29 là 0,875 và step 41 là 0,9167), pass@1 dev là 0,9938. Không có khoảng cách nào để báo động.
   - **Ngay cả policy train bằng C1 cũng sinh ra mẫu mà verifier yếu thưởng sai:** GRPO có 3 mẫu held-out như vậy, ví dụ `two_sites-0018` mẫu 0 bị cắt ở 128 token nhưng số cuối cùng trùng đáp án. Nếu reward là verifier yếu, những mẫu như vậy sẽ được thưởng và nhân lên.
-- **Chưa đo được inflation của một policy train bằng verifier yếu.** Muốn đo cần bonus S1: train với `--variant weak` cùng seed rồi so inflation và FPR với run này. S1 chưa chạy, nên phần này vẫn là **CHƯA ĐO**.
+- **Run train bằng verifier yếu (bonus S1, cùng seed 22, REPORT mục 6):**
+  - Inflation trên dev tăng từ +0,0031 (GRPO reward C1) lên +0,0266.
+  - format_rate giảm từ 0,9922 xuống 0,9734.
+  - pass@1 theo C1 gần như không đổi: −0,0063 [−0,0250; 0,0125].
+  - 13/960 rollout train được verifier yếu thưởng mà C1 loại, so với 3/960 ở run C1. Đều là dòng cuối có đơn vị hoặc có dòng thừa.
+  - Reward train của run weak đạt ≈ 1,0, nên nếu chỉ nhìn reward thì không thấy gì. Chính inflation và format trên dev là metric báo động.
 
 ## 7 · Khi nào chọn RLVR, SFT hay DPO?
 
@@ -123,9 +132,10 @@ Chọn theo loại tín hiệu thu được.
   - Viết code các hàm `TODO` trong `rlvr/data.py`, `verifiers.py`, `rewards.py`, `objectives.py`, `profiles.py`, `dynamic_sampling.py`, `metrics.py`, `hacking.py`.
   - Viết các ca âm và `NEW_EXPLOIT` trong `student_tests/test_reward_regression.py`, cùng `submission/stretch/patched_weak_verifier.py`.
   - Viết bonus S3 (`json_verifier.py`) và S4 (`dr_grpo.py`), kèm test, cùng script số liệu `heldout_stats.py`.
+  - Viết `bonus_gpu.py` (chạy S1 và S2 trên Kaggle) và `bonus_report.py` (phân tích S1 và S2).
   - Chạy các lệnh kiểm tra, đánh giá (`eval`, `trace`, `lock-protocol`, `hacking`), và soạn REPORT/REFLECTION từ log và kết quả của run GPU.
 - **Phần người làm:**
-  - Chạy notebook trên Kaggle T4 (pha dev và pha held-out) rồi tải kết quả về.
+  - Chạy notebook trên Kaggle T4 (pha dev, pha held-out và bonus S1/S2) rồi tải kết quả về.
   - Chọn bộ threshold trước khi khóa protocol.
 - **Cách kiểm lại:**
   - 83 test công khai đạt, `check CP0`–`CP5` đạt.
