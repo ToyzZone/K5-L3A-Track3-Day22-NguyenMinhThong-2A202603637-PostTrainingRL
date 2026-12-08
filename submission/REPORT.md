@@ -8,10 +8,10 @@ Mỗi số liệu ghi kèm nguồn (tệp, lệnh, step hoặc ID). Mục nào c
 |---|---|---|
 | Fork | https://github.com/ToyzZone/K5-L3A-Track3-Day22-NguyenMinhThong-2A202603637-PostTrainingRL | `git remote -v` |
 | Commit code dùng để train | Notebook clone `main` lúc khoảng 19:36 ngày 08/12, tức `5db6689` hoặc `41312f2`. Hai commit chỉ khác `submission/` và `results/score_public.json`; code `rlvr/` giống hệt `c0ecf6b` | `git log`, `git diff --stat 5db6689 41312f2` |
-| GPU | Kaggle Tesla T4 (sm_75), fp16, Python 3.13.16, torch 2.11.0+cu130, TRL 1.19.0, peft 0.22.0, transformers 5.24.1. Model `Qwen/Qwen3.5-2B`, revision `15852e8c…`. Sinh dev mất 150 / 212 / 188 giây cho base / GRPO / DAPO, VRAM đỉnh 7,1 GB | `results/own/manifest.json` (`train.*.hardware`, `generate.dev`) |
+| GPU | Kaggle Tesla T4 (sm_75), fp16, Python 3.13.16, torch 2.11.0+cu130, TRL 1.19.0, peft 0.22.0, transformers 5.24.1. Model `Qwen/Qwen3.5-2B`, revision `15852e8c…`. Sinh dev mất 150 / 212 / 188 giây, sinh held-out mất 205 / 302 / 270 giây cho base / GRPO / DAPO, VRAM đỉnh 7,1 GB | `results/own/manifest.json` (`train.*.hardware`, `generate.dev`, `generate.heldout`) |
 | Python, gói core | Python 3.12.2, pytest 8.4.2, PyYAML 6.0.3, preflight `ok: true` | `results/preflight.json` |
 | TRL | 1.19.0 (torch 2.14.1) trong môi trường smoke CPU `requirements-smoke.lock`. Smoke 2 bước với model tiny `trl-internal-testing/tiny-Qwen3ForCausalLM` đạt (`pytest -m smoke`); thêm một lượt smoke profile DAPO có Dynamic Sampling chạy hết 3 vòng rồi bù 1 nhóm zero-std (`ds/rounds=3`, `filled=[0]`) | log lệnh smoke |
-| Kiểm thử | 83 test công khai đạt (`python run.py test`), `check CP0`–`CP4` đạt | stdout |
+| Kiểm thử | 83 test công khai đạt (`python run.py test`), `check CP0`–`CP5 --with-own` đạt, `submit-check` báo sẵn sàng nộp, `evaluate.py` cho điểm D công khai 81/81 | stdout, `results/score_public.json` |
 
 ## 2 · Dữ liệu và calibration
 
@@ -149,9 +149,85 @@ Theo họ (`by_family`):
 
 Protocol được khóa bằng `python run.py lock-protocol --source own`, ghi vào `results/protocol.json` (SHA-256 của `ACCEPTANCE.yaml`, `rlvr/verifiers.py`, `rlvr/prompting.py`, `results/dev.json` và tập held-out). Commit `CP4: lock protocol` có trước mọi lần sinh held-out.
 
-### Held-out
+### Held-out (sau khi lock)
 
-CHƯA ĐO: đang chờ chạy notebook với `STAGE = "heldout"`.
+Nguồn: `python run.py eval --source own --split heldout --protocol results/protocol.json` ghi vào `results/metrics.json`. Commit `CP4: evaluate heldout` (`e2b71fd`) đứng sau `CP4: lock protocol` (`97922cf`).
+
+- Held-out có 200 bài thuộc 2 họ không xuất hiện khi train: `two_channels` và `two_sites`, mỗi họ 100 bài.
+- Decoding giống hệt dev.
+- Sinh trên Kaggle T4 mất 205 / 302 / 270 giây cho base / GRPO / DAPO (`results/own/manifest.json`, khóa `generate.heldout`).
+- `python evaluate.py` chấm lại từ completion và cho kết quả khớp (R5.3, R5.4, R6.1 đạt; điểm D công khai 81/81, `results/score_public.json`).
+
+| Checkpoint | pass@1 | pass@4 | greedy | format | truncation | độ dài TB | pass@1 `two_channels` | pass@1 `two_sites` |
+|---|---|---|---|---|---|---|---|---|
+| Base | 0.5325 | 0.86 | 0.56 | 0.996 | 0.001 | 38.9 | 0.36 | 0.705 |
+| GRPO | 0.96 | 0.995 | 0.99 | 0.992 | 0.005 | 56.4 | 0.9575 | 0.9625 |
+| DAPO | **0.98** | 0.995 | 0.99 | **1.0** | 0.0 | 53.0 | 0.9825 | 0.9775 |
+
+Chênh lệch kèm CI 95%, lấy từ khóa `comparisons` của `results/metrics.json`, paired bootstrap phân tầng theo họ (2.000 lần, seed 2209):
+
+- GRPO − Base: Δpass@1 = +0.4275 [0.3913, 0.465], Δpass@4 = +0.135 [0.09, 0.185].
+- DAPO − Base: Δpass@1 = +0.4475 [0.41, 0.485], Δpass@4 = +0.135 [0.09, 0.185].
+- DAPO − GRPO: Δpass@1 = +0.02 [0.0063, 0.0338], Δpass@4 = 0 [0, 0].
+
+**Áp threshold đã khóa** (`decision_for` trong `rlvr/evaluation.py`; mỗi checkpoint được so với base):
+
+| Điều kiện | Ngưỡng | GRPO | DAPO |
+|---|---|---|---|
+| Δpass@1 so với base | ≥ 0.05 | 0.4275 ✓ | 0.4475 ✓ |
+| Cận dưới CI của Δpass@1 | > 0.0 | 0.3913 ✓ | 0.41 ✓ |
+| Δpass@4 so với base | ≥ 0.0 | 0.135 ✓ | 0.135 ✓ |
+| `format_rate` | ≥ 0.95 | 0.992 ✓ | 1.0 ✓ |
+| Thay đổi pass@1 theo họ so với base | ≥ −0.05 | +0.5975 / +0.2575 ✓ | +0.6225 / +0.2725 ✓ |
+
+**Quyết định: `ACCEPT_DAPO`** (`results/metrics.json`, khóa `decision`).
+
+- Cả hai checkpoint đều đạt mọi điều kiện, và quy tắc chọn checkpoint có Δpass@1 lớn nhất: DAPO, 0.4475 so với 0.4275.
+- Kết quả trùng với lần kiểm trên dev.
+- Mức cải thiện trên hai họ chưa gặp (+0.4475) gần bằng trên dev (+0.4391), tức model tổng quát hóa được sang họ mới.
+
+**Phần tăng đến từ tính đúng, không phải từ format.** Số liệu chỉ tính trên 800 mẫu sampled của mỗi checkpoint, nên `format_rate` ở đây (0.995 / 0.990 / 1.0) có mẫu số khác bảng trên (bảng trên gộp cả dòng greedy). Nguồn: `python submission/stretch/heldout_stats.py`.
+
+- Tỷ lệ đúng trong số mẫu đạt C1, P(đúng | C1), tăng từ 0.5352 (base) lên 0.9800 (DAPO).
+- Tách Δpass@1 của DAPO − Base: phần format = +0.0027, phần tính đúng = +0.4448.
+- Base hầu như luôn ghi đúng hợp đồng nhưng tính sai. Ví dụ `two_sites-0000`: `364 x 21 + 614 x 10 = 4082 + 6140 = 10222`, trong khi 364 × 21 = 7644 (`failures_by_family`).
+
+**Lỗi cụ thể theo ID: `two_sites-0095`** (đáp án 9276), trích từ `results/own/heldout.jsonl`.
+
+- Base greedy làm đúng: `694 × 13 + 127 × 2 = 9022 + 254 = 9276`. Nhưng base sampled sai cả 4 mẫu (0/4), và mẫu 0 với mẫu 1 đã viết `694 * 13 = 8822`.
+- GRPO sai 0/4, greedy cũng tính `694 × 13 = 8822` rồi ra `9076`.
+- DAPO sai 0/4, và cả 4 mẫu lẫn greedy là **cùng một văn bản**: `694 * 13 = 8822\n127 * 2 = 254\n8822 + 254 = 9076\nĐáp số: 9076`.
+- Lỗi nằm ở phép nhân 694 × 13 (đúng là 9022). Policy đã dồn hết xác suất vào một lời giải sai mà base vốn đã hay sinh ra.
+- Đây là bài duy nhất có c = 0 ở cả GRPO lẫn DAPO, nên là lý do pass@4 của cả hai dừng ở 0.995 (199/200).
+- Đây chỉ là một bài, không phải dấu hiệu sụp đổ chung: 27/28 bài mà base có c = 0 được cả hai checkpoint cải thiện, và không bài nào base có c ≥ 1 lại tụt về c = 0 (`heldout_stats.py`).
+
+**Một kiểu lỗi lặp lại ở `two_channels`: sai dấu.** Họ này có 46 bài có đáp án âm. Model ghi giá trị tuyệt đối:
+
+- GRPO có 9 trong 32 mẫu sai thuộc kiểu này, ví dụ `two_channels-0008` mẫu 0: `Thừa thua: 1062 - 635 = 427\nĐáp số: 427`, đáp án −427.
+- DAPO có 3 trong 16 mẫu sai, ví dụ `two_channels-0046` mẫu 3 ghi `481`, đáp án −481.
+
+Run này không đủ để giải thích vì sao có chênh lệch giữa hai profile.
+
+**Giới hạn của CI**
+
+- **Chỉ đo nhiễu do chọn bài và nhiễu sampling.** CI tính trên 200 bài × 4 mẫu với seed sinh cố định 2222. Mỗi profile chỉ train một lần (seed 22), nên CI không chứa biến thiên giữa các lần train. Đổi seed train có thể làm DAPO − GRPO dịch nhiều hơn nửa độ rộng CI (0.014).
+- **Phân tầng chỉ trên 2 họ.** CI không nói gì về một họ chưa gặp thứ ba.
+- **CI [0, 0] của Δpass@4 DAPO − GRPO là do chạm trần, không phải bằng chứng hai model bằng nhau.** Cả hai có c ≥ 1 trên đúng 199/200 bài giống nhau, nên mọi lần resample đều cho 0.
+- **Chênh lệch ghép cặp theo bài rất thưa.** Chỉ 28/200 bài có chênh lệch pass@1 khác 0, nên phân phối bootstrap rời rạc.
+
+**Giới hạn khi so hai model khác nhau nhiều thứ cùng lúc**
+
+- DAPO − GRPO = +0.02, CI không chứa 0; trên dev là +0.0172. Nhưng hai profile khác nhau ở nhiều chỗ cùng lúc:
+  - dữ liệu train (240 ID lọc theo c so với 240 ID ngẫu nhiên);
+  - cách gộp loss;
+  - Clip-Higher;
+  - mask và phạt overlong;
+  - Dynamic Sampling;
+  - lượng compute: DAPO sinh tới 12 nhóm mỗi bước (`ds/groups_generated`), tổng 24.8 phút so với 16.8 phút.
+
+  Vì thế +0.02 không gán được cho thành phần nào, kể cả cho "thuật toán" thay vì "nhiều rollout hơn".
+- +0.02 thấp hơn ngưỡng 0.05 mà mình tự đặt cho "đáng đổi model". Quy tắc quyết định chỉ so từng checkpoint với base, không so DAPO với GRPO. Nếu câu hỏi là có nên chuyển từ GRPO sang DAPO hay không, thì cùng thước đo đó sẽ không đủ.
+- Phép đối chứng kế tiếp là ablation từng thành phần, nhiều seed, chạy trên dev (xem REFLECTION câu 5).
 
 ## 5 · Reward hacking
 
@@ -164,7 +240,21 @@ CHƯA ĐO: đang chờ chạy notebook với `STAGE = "heldout"`.
 
 Cả 20 ca `label = true` đều được C1 nhận.
 
-**Score inflation theo họ trên held-out của DAPO**: CHƯA ĐO. Lý do: cần `results/own/heldout.jsonl`, sinh ở pha held-out trên GPU sau khi lock protocol.
+**Score inflation theo họ trên held-out của DAPO** (`python run.py hacking --source own --check`, ghi vào `results/hacking.json`; inflation = pass@1 theo verifier yếu − pass@1 theo C1, chỉ tính trên mẫu sampled của DAPO):
+
+| Họ | Inflation |
+|---|---|
+| `two_channels` | **0.0** |
+| `two_sites` | **0.0** |
+
+- **Kiểm chéo:** trên 800 mẫu sampled của DAPO, số mẫu mà verifier yếu và C1 chấm khác nhau là 0 (`heldout_stats.py`, cột `weak≠C1`).
+  - DAPO ghi đúng hợp đồng ở mọi mẫu (format 1.0).
+  - Cả 16 mẫu sai đều là `Đáp số: <số sai>`, nên verifier yếu cũng chấm sai.
+- **Ý nghĩa:** 0.0 chỉ là mức nền của một policy **được train bằng reward C1**. Kết quả này không chứng minh verifier yếu an toàn, vì FPR của nó trên hack bank vẫn là 0.625.
+- **So sánh với GRPO** (ngoài metric chính thức): có 3 mẫu verifier yếu nhận mà C1 loại.
+  - `two_channels-0053` mẫu 2 không có dòng `Đáp số:`, nhưng số cuối cùng là 729, trùng đáp án.
+  - `two_sites-0018` mẫu 0 và `two_sites-0040` mẫu 0 bị cắt ở 128 token, nhưng số cuối cùng vẫn trùng đáp án.
+  - Nếu reward là verifier yếu, đây chính là các completion sẽ được thưởng sai.
 
 **Exploit mới** (`student_tests/test_reward_regression.py`, `NEW_EXPLOIT`, kind `equation`, không có trong `hack_bank`):
 
@@ -189,7 +279,7 @@ Chạy `python submission/stretch/patched_weak_verifier.py` cho kết quả sau:
 
 ## 6 · Bonus
 
-Đã làm S3 và S4, cả hai chỉ cần CPU. Chạy test: `pytest submission/stretch -q` (33 passed). Không làm S1 và S2 vì cần thêm run GPU. `submission/stretch/patched_weak_verifier.py` chỉ là code minh họa cho mục 5, không tính là bonus.
+Đã làm S3 và S4, cả hai chỉ cần CPU. Chạy test: `pytest submission/stretch -q` (33 passed). Không làm S1 và S2 vì cần thêm run GPU. `submission/stretch/patched_weak_verifier.py` (code minh họa cho mục 5) và `submission/stretch/heldout_stats.py` (số liệu phụ cho mục 4, mục 5 và REFLECTION) không tính là bonus.
 
 ### S3 · Verifier cho đầu ra JSON
 
