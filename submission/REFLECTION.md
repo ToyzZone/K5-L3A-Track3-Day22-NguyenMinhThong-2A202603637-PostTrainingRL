@@ -127,7 +127,6 @@ Chọn theo loại tín hiệu thu được.
 - **Phần người làm:**
   - Chạy notebook trên Kaggle T4 (pha dev và pha held-out) rồi tải kết quả về.
   - Chọn bộ threshold trước khi khóa protocol.
-  - Đọc lại báo cáo.
 - **Cách kiểm lại:**
   - 83 test công khai đạt, `check CP0`–`CP5` đạt.
   - `check-run results/own` đạt. Các tệp log, rollout và adapter trong zip held-out trùng từng byte với bản đã commit sau pha dev.
@@ -136,4 +135,4 @@ Chọn theo loại tín hiệu thu được.
   - Đối chiếu verifier C1 với 60 dòng `hack_bank` (khớp nhãn 60/60).
   - Smoke CPU với TRL 1.19.0 cho cả profile GRPO và nhánh Dynamic Sampling.
   - Test `test_overlong_matches_trl` đạt, so với `trl.rewards.get_soft_overlong_punishment`.
-  - Mọi số trong báo cáo đều được trích từ tệp kết quả hoặc từ output của lệnh đã ghi nguồn, không gõ tay.
+  - Các số trong báo cáo đã được đối chiếu với tệp kết quả hoặc output của lệnh ghi ở nguồn.

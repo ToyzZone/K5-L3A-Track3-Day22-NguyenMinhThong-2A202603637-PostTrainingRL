@@ -195,8 +195,8 @@ Chênh lệch kèm CI 95%, lấy từ khóa `comparisons` của `results/metrics
 **Lỗi cụ thể theo ID: `two_sites-0095`** (đáp án 9276), trích từ `results/own/heldout.jsonl`.
 
 - Base greedy làm đúng: `694 × 13 + 127 × 2 = 9022 + 254 = 9276`. Nhưng base sampled sai cả 4 mẫu (0/4), và mẫu 0 với mẫu 1 đã viết `694 * 13 = 8822`.
-- GRPO sai 0/4, greedy cũng tính `694 × 13 = 8822` rồi ra `9076`.
-- DAPO sai 0/4, và cả 4 mẫu lẫn greedy là **cùng một văn bản**: `694 * 13 = 8822\n127 * 2 = 254\n8822 + 254 = 9076\nĐáp số: 9076`.
+- GRPO đúng 0/4, greedy cũng tính `694 × 13 = 8822` rồi ra `9076`.
+- DAPO đúng 0/4, và cả 4 mẫu lẫn greedy là **cùng một văn bản**: `694 * 13 = 8822\n127 * 2 = 254\n8822 + 254 = 9076\nĐáp số: 9076`.
 - Lỗi nằm ở phép nhân 694 × 13 (đúng là 9022). Policy đã dồn hết xác suất vào một lời giải sai mà base vốn đã hay sinh ra.
 - Đây là bài duy nhất có c = 0 ở cả GRPO lẫn DAPO, nên là lý do pass@4 của cả hai dừng ở 0.995 (199/200).
 - Đây chỉ là một bài, không phải dấu hiệu sụp đổ chung: 27/28 bài mà base có c = 0 được cả hai checkpoint cải thiện, và không bài nào base có c ≥ 1 lại tụt về c = 0 (`heldout_stats.py`).
