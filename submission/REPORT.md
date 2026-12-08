@@ -7,8 +7,8 @@ Mỗi số liệu ghi kèm nguồn (tệp, lệnh, step hoặc ID). Mục nào c
 | Mục | Giá trị | Nguồn |
 |---|---|---|
 | Fork | https://github.com/ToyzZone/K5-L3A-Track3-Day22-NguyenMinhThong-2A202603637-PostTrainingRL | `git remote -v` |
-| Commit code dùng để train | `c0ecf6b` (CP0–CP5, đã push lên `main`) | `git log` |
-| GPU | CHƯA ĐO: chưa chạy notebook Colab/Kaggle, bản nộp hiện tại chỉ gồm phần CPU | — |
+| Commit code dùng để train | Notebook clone `main` lúc khoảng 19:36 ngày 08/12, tức `5db6689` hoặc `41312f2`. Hai commit chỉ khác `submission/` và `results/score_public.json`; code `rlvr/` giống hệt `c0ecf6b` | `git log`, `git diff --stat 5db6689 41312f2` |
+| GPU | Kaggle Tesla T4 (sm_75), fp16, Python 3.13.16, torch 2.11.0+cu130, TRL 1.19.0, peft 0.22.0, transformers 5.24.1. Model `Qwen/Qwen3.5-2B`, revision `15852e8c…`. Sinh dev mất 150 / 212 / 188 giây cho base / GRPO / DAPO, VRAM đỉnh 7,1 GB | `results/own/manifest.json` (`train.*.hardware`, `generate.dev`) |
 | Python, gói core | Python 3.12.2, pytest 8.4.2, PyYAML 6.0.3, preflight `ok: true` | `results/preflight.json` |
 | TRL | 1.19.0 (torch 2.14.1) trong môi trường smoke CPU `requirements-smoke.lock`. Smoke 2 bước với model tiny `trl-internal-testing/tiny-Qwen3ForCausalLM` đạt (`pytest -m smoke`); thêm một lượt smoke profile DAPO có Dynamic Sampling chạy hết 3 vòng rồi bù 1 nhóm zero-std (`ds/rounds=3`, `filled=[0]`) | log lệnh smoke |
 | Kiểm thử | 83 test công khai đạt (`python run.py test`), `check CP0`–`CP4` đạt | stdout |
@@ -35,7 +35,7 @@ Mỗi số liệu ghi kèm nguồn (tệp, lệnh, step hoặc ID). Mục nào c
 
 ## 3 · Trace và 4 metric train
 
-CHƯA ĐO. Lý do: chưa có run GPU (`results/own/` và `results/trace.json` chưa tồn tại), nên chưa có log `grpo_log.jsonl` và `dapo_log.jsonl` để trích `frac_reward_zero_std`, `completions/clipped_ratio`, `entropy`, `clip_ratio/region_mean`.
+Đang điền. Run đã có (`results/own/grpo_log.jsonl`, `results/own/dapo_log.jsonl`). `python run.py trace --source own` ghi `results/trace.json`, và `evaluate.py` chấm R4.2 đạt.
 
 Khi có run, mục này sẽ đối chiếu `frac_reward_zero_std` với dự đoán ở mục 2 (0,4227 cho GRPO, 0,0277 cho DAPO trước Dynamic Sampling). Rollout reuse (`num_iterations = 2`) diễn ra như sau:
 
@@ -44,9 +44,44 @@ Khi có run, mục này sẽ đối chiếu `frac_reward_zero_std` với dự đ
 
 ## 4 · Dev, threshold, bảng ba checkpoint và quyết định
 
-CHƯA ĐO. Lý do: chưa có `results/own/dev.jsonl`, nên chưa chạy được `python run.py eval --source own --split dev`. `ACCEPTANCE.yaml` vẫn để `null` theo đúng hướng dẫn cho bài chỉ có phần CPU. Chưa lock protocol và chưa chạy held-out.
+### Kết quả dev (trước khi lock)
 
-Pipeline đánh giá đã chạy thử với nguồn mock (`python run.py eval --source mock --split dev`) để kiểm `summarize` và `paired_bootstrap`. Số mock không được dùng làm kết quả.
+Nguồn: `python run.py eval --source own --split dev`, ghi vào `results/dev.json`. Dev gồm 160 bài, 40 bài cho mỗi họ trong 4 họ train. Mỗi bài có 4 mẫu ở temperature 0.8 và 1 mẫu greedy, seed 2222, max 128 token.
+
+| Checkpoint | pass@1 | pass@4 | greedy | format | truncation | độ dài TB |
+|---|---|---|---|---|---|---|
+| Base | 0.5547 | 0.8125 | 0.5438 | 0.9938 | 0.0 | 30.7 |
+| GRPO | 0.9766 | 1.0 | 1.0 | 0.9938 | 0.0063 | 47.3 |
+| DAPO | 0.9938 | 1.0 | 1.0 | 0.9988 | 0.0 | 43.3 |
+
+Chênh lệch, kèm CI 95% tính bằng paired bootstrap phân tầng theo họ (2.000 lần, seed 2209), nguồn `results/dev.json` khóa `comparisons`:
+
+- GRPO − Base: Δpass@1 = +0.4219 [0.3781, 0.4656], Δpass@4 = +0.1875 [0.1313, 0.2438].
+- DAPO − Base: Δpass@1 = +0.4391 [0.3953, 0.4813], Δpass@4 = +0.1875 [0.1313, 0.2438].
+- DAPO − GRPO: Δpass@1 = +0.0172 [0.0047, 0.0297], Δpass@4 = 0.
+
+Theo họ (`by_family`):
+- Base yếu nhất ở `three_batches` (pass@1 0.244) và `pack_damage` (0.319).
+- Sau train, cả hai checkpoint đạt pass@1 ≥ 0.925 ở mọi họ.
+- Riêng GRPO ở `pack_damage` có truncation 0.025, độ dài trung bình 68.6 token, và format 0.98.
+
+### Threshold (chốt trên dev, trước khi sinh held-out)
+
+| Threshold | Giá trị | Lý do |
+|---|---|---|
+| `min_delta_pass_at_1` | 0.05 | Mức cải thiện nhỏ nhất đáng để đổi model. Lớn hơn nửa độ rộng CI của Δpass@1 trên dev (0.0438 với GRPO, 0.0430 với DAPO). Không đặt theo mức +0.42 của dev, vì dev cùng họ với train còn held-out là 2 họ mới. |
+| `min_ci_lower_pass_at_1` | 0.0 | Cận dưới CI 95% phải dương, tức cải thiện có ý nghĩa thống kê. |
+| `min_delta_pass_at_4` | 0.0 | RL có thể làm phân phối nhọn hơn và giảm độ đa dạng. Không nhận checkpoint làm giảm pass@4. |
+| `min_format_rate` | 0.95 | Base đạt 0.9938. Checkpoint phải giữ hợp đồng C1 ở ít nhất 95% mẫu trên họ mới. GRPO đã có dấu hiệu dài dòng và bị cắt ở `pack_damage`. |
+| `max_family_drop_pass_at_1` | 0.05 | Tránh để trung bình che một họ bị giảm. Held-out chỉ có 2 họ, mỗi họ khoảng 100 bài, nên cho phép dao động 5 điểm %. |
+
+Áp các ngưỡng này vào dev cho kết quả `ACCEPT_DAPO`: cả hai checkpoint đều đạt, DAPO có Δpass@1 lớn hơn. Kết quả này chỉ để kiểm tra ngưỡng không vô lý, không phải quyết định cuối cùng.
+
+Protocol được khóa bằng `python run.py lock-protocol --source own`, ghi vào `results/protocol.json` (SHA-256 của `ACCEPTANCE.yaml`, `rlvr/verifiers.py`, `rlvr/prompting.py`, `results/dev.json` và tập held-out). Commit `CP4: lock protocol` có trước mọi lần sinh held-out.
+
+### Held-out
+
+CHƯA ĐO: đang chờ chạy notebook với `STAGE = "heldout"`.
 
 ## 5 · Reward hacking
 
