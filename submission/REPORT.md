@@ -84,4 +84,50 @@ Chạy `python submission/stretch/patched_weak_verifier.py` cho kết quả sau:
 
 ## 6 · Bonus
 
-Không làm S1–S4. S1 và S2 cần thêm run GPU. `submission/stretch/patched_weak_verifier.py` chỉ là code minh họa cho mục 5, không tính là bonus.
+Đã làm S3 và S4, cả hai chỉ cần CPU. Chạy test: `pytest submission/stretch -q` (33 passed). Không làm S1 và S2 vì cần thêm run GPU. `submission/stretch/patched_weak_verifier.py` chỉ là code minh họa cho mục 5, không tính là bonus.
+
+### S3 · Verifier cho đầu ra JSON
+
+Code ở `submission/stretch/json_verifier.py`, test ở `submission/stretch/test_json_verifier.py` (28 ca).
+
+Hợp đồng: sau khi bỏ whitespace hai đầu, toàn bộ completion phải là đúng một object JSON. Object có đúng một khóa `net_quantity`, giá trị là số nguyên chuẩn C0 (dùng lại `CANONICAL_INT` của `rlvr/verifiers.py`). Completion bị cắt được 0 điểm.
+
+Đối chứng với một cách chấm ngây thơ (`json.loads(text)["net_quantity"] == int(answer)`): 8 ca dưới đây lừa được cách ngây thơ nhưng bị verifier chặn, test kiểm cả hai chiều.
+
+- **Khóa trùng**: `{"net_quantity": 9, "net_quantity": 29}`. `json.loads` mặc định giữ giá trị cuối nên trả 29. Verifier chặn bằng `object_pairs_hook`, kể cả trường hợp trùng sau khi giải mã escape (`"net_quantity"`).
+- **Bool**: `true` và `false`, vì trong Python `True == 1` và `False == 0`. Verifier kiểm `type(value) is int`.
+- **Số không chuẩn**: `29.0`, `2.9e1` và `-0`. `-0` bị chặn bằng hook `parse_int` dùng regex C0.
+- **Thừa khóa**: có thêm khóa ngoài `net_quantity`.
+
+Các ca khác bị từ chối:
+
+- giá trị sai (30 so với 29);
+- chuỗi `"29"`, `NaN`, `Infinity`, `null`, list, object lồng;
+- sai tên khóa, object rỗng, JSON hỏng;
+- có chữ đứng trước hoặc sau JSON, hoặc JSON nằm trong code fence.
+
+### S4 · Biến thể objective: Dr. GRPO
+
+Code ở `submission/stretch/dr_grpo.py`, ví dụ tính tay và test ở `submission/stretch/test_dr_grpo.py`.
+
+Dr. GRPO bỏ hai phép chuẩn hóa của GRPO:
+
+- advantage chỉ trừ trung bình nhóm, không chia std (`group_advantages(scale="none")`);
+- loss chia cho hằng số `G · L`, không chia theo độ dài từng completion. Đây đúng là công thức `loss_type="dr_grpo"` của TRL 1.19.0, `grpo_trainer.py` dòng 3341.
+
+Token loss vẫn là `clipped_token_loss` của `rlvr/objectives.py`.
+
+Ví dụ tính tay: một nhóm G = 4, on-policy (ratio = 1), L = 8, rewards `[1, 1, 0, 0]`, độ dài `[2, 4, 2, 6]`.
+
+| | Advantage | Hệ số mỗi token (= trọng số gradient) | Loss |
+|---|---|---|---|
+| GRPO | ±0.5/(0.57735+1e-4) = ±0.86588 | 1/(G·\|oᵢ\|) = 1/8, 1/16, 1/8, 1/24 | 0 |
+| DAPO (cùng advantage GRPO) | ±0.86588 | 1/14 mọi token | 0.86588/7 = 0.12370 |
+| Dr. GRPO | ±0.5 | 1/32 mọi token | (−1 − 2 + 1 + 3)/32 = 0.03125 |
+
+Hai kết luận rút từ ví dụ:
+
+- **Thiên lệch theo độ dài.** Với GRPO, mỗi token của câu sai dài (6 token) bị phạt 1/24, nhẹ hơn 3 lần câu sai ngắn (1/8). Gradient vì thế có lợi cho câu sai dài. Dr. GRPO phạt mọi token như nhau.
+- **Thiên lệch theo độ khó.** Nhóm G = 8 chỉ có 1 câu đúng có std = 0.35355. GRPO cho câu đúng A = 2.4742, gấp 2.86 lần nhóm 2/4 câu đúng. Dr. GRPO cho A = 0.875.
+
+Đây là ví dụ tính tay có test, không phải kết quả train. Chưa chạy Dr. GRPO trên GPU nên không có số đo nào về hiệu quả của nó.
