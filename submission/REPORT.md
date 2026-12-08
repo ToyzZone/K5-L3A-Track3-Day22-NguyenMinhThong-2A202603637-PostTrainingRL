@@ -35,12 +35,82 @@ Mỗi số liệu ghi kèm nguồn (tệp, lệnh, step hoặc ID). Mục nào c
 
 ## 3 · Trace và 4 metric train
 
-Đang điền. Run đã có (`results/own/grpo_log.jsonl`, `results/own/dapo_log.jsonl`). `python run.py trace --source own` ghi `results/trace.json`, và `evaluate.py` chấm R4.2 đạt.
+Nguồn: `results/own/grpo_log.jsonl`, `results/own/dapo_log.jsonl` (60 bước mỗi profile; bước lẻ sinh rollout, bước chẵn dùng lại rollout) và `results/trace.json` (`python run.py trace --source own`). Mọi bước trích ra dưới đây đều lấy từ log.
 
-Khi có run, mục này sẽ đối chiếu `frac_reward_zero_std` với dự đoán ở mục 2 (0,4227 cho GRPO, 0,0277 cho DAPO trước Dynamic Sampling). Rollout reuse (`num_iterations = 2`) diễn ra như sau:
+### Trace
 
-- Ở bước sinh rollout, policy cũ trùng policy hiện tại nên ratio = 1, clip chưa có tác dụng.
-- Ở bước thứ hai dùng lại cùng rollout, ratio lệch khỏi 1. Lúc này `clip_ratio/region_mean` mới khác 0.
+`results/trace.json` lấy mỗi profile một nhóm có tín hiệu và một nhóm zero-std. Với mỗi nhóm, trace chấm lại reward và advantage từ text và token, rồi so với giá trị trainer đã log. Kết quả khớp, ví dụ DAPO `restock-0200` có advantage tính lại 0.93523938 so với 0.93523937 trong log; `evaluate.py` chấm R4.2 đạt.
+
+| Profile | ID, step | Reward 8 mẫu | Advantage |
+|---|---|---|---|
+| GRPO | `pack_damage-0116`, step 9 | 7 × 1.1, 1 × 0.0 | +0.3535 và −2.4742 |
+| GRPO | `shortfall-0112`, step 11 | 8 × 1.1 | 0 (zero-std) |
+| DAPO | `restock-0200`, step 9 | 4 × 1.1, 4 × 0.1 | ±0.9352 |
+| DAPO | `restock-0205`, step 9 | 8 × 1.1 | 0 (zero-std) |
+
+### 4 metric theo step
+
+| Profile | Step | Dùng lại rollout | `frac_reward_zero_std` | `completions/clipped_ratio` | `entropy` | `clip_ratio/region_mean` |
+|---|---|---|---|---|---|---|
+| GRPO | 1 | không | 0.25 | 0.0 | 0.0953 | 0.0 |
+| GRPO | 2 | có | 0.25 | 0.0 | 0.0953 | 0.0 |
+| GRPO | 15 | không | 0.75 | 0.0 | 0.1177 | 0.0 |
+| GRPO | 16 | có | 0.75 | 0.0 | 0.1182 | 0.0029 |
+| GRPO | 29 | không | 0.75 | 0.0 | 0.1621 | 0.0 |
+| GRPO | 30 | có | 0.75 | 0.0 | 0.1603 | 0.0007 |
+| GRPO | 59 | không | 1.0 | 0.0 | 0.1335 | 0.0 |
+| GRPO | 60 | có | 1.0 | 0.0 | 0.1333 | 0.0 |
+| DAPO | 1 | không | 0.0 | 0.0 | 0.1379 | 0.0 |
+| DAPO | 2 | có | 0.0 | 0.0 | 0.1379 | 0.0 |
+| DAPO | 15 | không | 0.4167 | 0.0 | 0.1246 | 0.0 |
+| DAPO | 16 | có | 0.4167 | 0.0 | 0.1271 | 0.0110 |
+| DAPO | 29 | không | 0.6389 | 0.0 | 0.1053 | 0.0 |
+| DAPO | 30 | có | 0.6389 | 0.0 | 0.1041 | 0.0015 |
+| DAPO | 59 | không | 1.0 | 0.0 | 0.0393 | 0.0 |
+| DAPO | 60 | có | 1.0 | 0.0 | 0.0391 | 0.0 |
+
+**`frac_reward_zero_std` so với dự đoán ở mục 2**
+
+- **GRPO, step 1:** 0.25, tức 1 trên 4 nhóm; dự đoán là 0.4227.
+  - Mỗi bước chỉ có 4 nhóm, nên giá trị là bội của 0.25 và rất nhiễu.
+  - Trung bình 5 bước sinh đầu (step 1–9) là 0.20, 10 bước sinh đầu (step 1–19) là 0.375, gần với dự đoán.
+- **DAPO, step 1:** 0.0; dự đoán 0.0277 (tức 0.11 nhóm trên 4 nhóm), khớp. Trung bình 5 bước sinh đầu là 0.125.
+  - Với DAPO, giá trị này là trung bình qua các vòng sinh và tính *trước* khi Dynamic Sampling lọc nhóm, vì `gpu/dynamic_sampling.py` gọi hàm sinh của TRL một lần cho mỗi vòng.
+- **Dự đoán chỉ đúng ở đầu run.** Nó dùng pass rate của model *gốc*. Khi policy học, độ đúng tăng:
+  - GRPO: `correctness` từ 0.5625 (step 1) lên 1.0 (step 55–59).
+  - DAPO: `correctness` đạt 1.0 từ step 23 trở đi, trừ step 29 (0.875) và step 41 (0.9167).
+  - Vì thế zero-std tăng dần: trung bình 10 bước sinh cuối là 0.80 với GRPO và 0.944 với DAPO.
+  - Lọc offline theo pass rate của base chỉ giúp được giai đoạn đầu.
+- **Dynamic Sampling ở DAPO:**
+  - `ds/rounds` bằng 1 ở đầu run; từ step 23 trở đi luôn chạm trần 3 vòng.
+  - `ds/groups_generated` tăng từ 4 lên 12 nhóm mỗi bước.
+  - `ds/signal_rate`, tỷ lệ nhóm có tín hiệu trong batch cuối, bằng 1.0 đến step 21, rồi bằng **0** ở các step 43, 45, 47, 51, 53, 59. Tại các bước đó batch toàn nhóm zero-std được bù vào, và `loss` trong log bằng 0.0 ở cả bước sinh lẫn bước dùng lại.
+  - Chi phí: một bước sinh trung bình 38.8 giây với DAPO so với 23.1 giây với GRPO. Tổng `step_time` là 24.8 phút so với 16.8 phút.
+
+**`completions/clipped_ratio` (tỷ lệ completion bị cắt ở 128 token)**
+
+- Gần như luôn bằng 0. GRPO chỉ có step 47 (0.03125, tức 1/32 completion). DAPO có step 13 (0.0625, tức 2/32) và step 21 (0.0156).
+- Độ dài trung bình tăng từ step 1 đến step 59: GRPO 28.2 → 45.5 token, DAPO 31.1 → 42.7 token. Vẫn còn xa mốc 112 token, nơi phạt độ dài bắt đầu.
+
+**`entropy`**
+
+- GRPO dao động trong khoảng 0.018–0.214, không có xu hướng rõ: 0.0953 ở step 1, 0.1335 ở step 59.
+- DAPO giảm rõ ở nửa sau: 0.1379 ở step 1, 0.0393 ở step 59, thấp nhất 0.0297. Đây là lúc model đã đúng 100% trên 240 bài calibration, nên phân phối nhọn lại.
+- Run này không cho thấy Clip-Higher giữ được entropy: `clip_ratio/high_mean` của DAPO không vượt 0.0163. Muốn kết luận về tác dụng của Clip-Higher cần ablation `configs/ablation/clip_higher.yaml` (S2, chưa chạy).
+
+**`clip_ratio/region_mean` và rollout reuse (`num_iterations = 2`)**
+
+- Giá trị bằng **0 ở cả 30 bước sinh** của cả hai profile. Ở bước sinh, policy cũ chính là policy hiện tại nên ratio = 1, clip không có tác dụng.
+- Giá trị chỉ khác 0 ở bước dùng lại rollout: GRPO 15/30 bước, lớn nhất 0.0420 ở step 8; DAPO 14/30 bước, lớn nhất 0.0663 ở step 6.
+- Phần lớn là clip phía dưới: ở step 6 của DAPO, `low_mean` 0.05 so với `high_mean` 0.0163. Đó là token có advantage âm mà ratio đã rơi dưới 0.8.
+- Càng về cuối, giá trị càng nhỏ, vì nhiều nhóm có advantage 0.
+- Rollout reuse cũng giảm chi phí: bước dùng lại mất 10.5 giây (GRPO) và 10.8 giây (DAPO), so với 23.1 và 38.8 giây của bước sinh.
+
+**Tách ảnh hưởng của từng thành phần reward** (reward = correctness 0/1 + format 0.1 + phạt độ dài ≤ 0, phạt độ dài chỉ có ở DAPO)
+
+- **Format.** `rewards/format_reward/mean` gần như luôn bằng 0.1. Nó chỉ giảm xuống 0.0969 (31/32 mẫu) ở 7 bước sinh của GRPO; với DAPO thấp nhất là 0.0903 ở step 19. Vì gần như cả nhóm cùng được hoặc cùng mất 0.1, thành phần này hầu như không tạo chênh lệch trong nhóm. Ví dụ DAPO `restock-0200`: cả 8 mẫu đều có format 0.1, nên phần này triệt tiêu khi trừ trung bình, và advantage ±0.9352 đến hoàn toàn từ correctness. Mẫu sai ở nhóm này viết `Đáp số: -196` trong khi đáp án là −206.
+- **Correctness và C1.** Ở nhóm GRPO `pack_damage-0116`, mẫu duy nhất bị 0 điểm là `36 x 4 = 144\n144 - 50 = 94\nĐáp số: 94 sản phẩm`. Con số đúng, nhưng có đơn vị theo sau nên trượt cả C1 lẫn format. Tín hiệu duy nhất của nhóm này là dạy model bỏ đơn vị. Advantage −2.4742 của mẫu đó chính là trường hợp 1/8 mẫu khác nhóm đã tính tay ở bonus S4: chia cho std làm advantage lớn lên khi nhóm gần như đồng điểm.
+- **Phạt độ dài (DAPO).** Chỉ khác 0 ở 4 bước sinh. Nhỏ nhất là −0.0625 ở step 13, khi 2/32 completion bị cắt và nhận −1. Ảnh hưởng không đáng kể, vì completion hiếm khi vượt 112 token.
 
 ## 4 · Dev, threshold, bảng ba checkpoint và quyết định
 
